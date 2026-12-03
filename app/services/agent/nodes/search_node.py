@@ -14,11 +14,20 @@ async def search_node(state: AgentState):
     """Executes internal document search and live web + image search, streaming structured sources."""
     query = (state.get("rewritten_query") or "").strip() or state["query"]
 
-    result = await DocumentSearchService.execute(
-        query=query,
-        role=state["user_role"],
-        department=state["user_department"],
-    )
+    assistant_id = state.get("assistant_id")
+    if assistant_id is not None:
+        result = await DocumentSearchService.execute(
+            query=query,
+            role=state["user_role"],
+            department=state["user_department"],
+            assistant_id=assistant_id,
+            user_id=state.get("user_id"),
+        )
+        tool_data = dict(result.data) if hasattr(result, "data") else {}
+        if not tool_data.get("documents"):
+            tool_data.pop("documents", None)
+    else:
+        tool_data = {}
 
     search_payload = {"sources": [], "images": []}
     try:
@@ -53,7 +62,6 @@ async def search_node(state: AgentState):
         else (web_context or current_context)
     )
 
-    tool_data = dict(result.data) if hasattr(result, "data") else {}
     if web_sources:
         tool_data["web_search"] = web_sources
 

@@ -75,7 +75,7 @@ class TokenChunker(
 
                     tokenizer_code=configuration.tokenizer_code,
 
-                    configuration=configuration
+                    configuration=configuration.model_dump()
 
                 )
             )

@@ -83,3 +83,9 @@ class KnowledgeBaseDocument(Base):
         String,
         nullable=True
     )
+
+    uploaded_by: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        nullable=True,
+        index=True,
+    )

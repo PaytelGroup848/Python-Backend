@@ -8,6 +8,29 @@ from app.modules.billing.jobs.subscription_expiry_job import (
 from app.jobs.session_cleanup_job import (
     cleanup_expired_sessions
 )
+from app.modules.finance.dashboard_service import (
+    finance_dashboard_service
+)
+from app.modules.discover.service import (
+    discover_service
+)
+from app.db.database import AsyncSessionLocal
+
+
+async def refresh_finance_dashboards_job():
+    for mkt in ("IN", "US"):
+        try:
+            await finance_dashboard_service.refresh_dashboard(mkt)
+        except Exception:
+            pass
+
+
+async def refresh_discover_feed_job():
+    try:
+        async with AsyncSessionLocal() as db:
+            await discover_service.sync_from_provider(db)
+    except Exception:
+        pass
 
 
 scheduler = AsyncIOScheduler()
@@ -24,4 +47,16 @@ scheduler.add_job(
     trigger="cron",
     hour=3,
     minute=0
+)
+
+scheduler.add_job(
+    refresh_finance_dashboards_job,
+    trigger="interval",
+    minutes=15
+)
+
+scheduler.add_job(
+    refresh_discover_feed_job,
+    trigger="interval",
+    minutes=20
 )

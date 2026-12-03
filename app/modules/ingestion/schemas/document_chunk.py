@@ -24,6 +24,8 @@ class DocumentChunk(
 
     corpus_source_id: int | None = None
 
+    page_number: int | None = None
+
     chunk_index: int
 
     content: str

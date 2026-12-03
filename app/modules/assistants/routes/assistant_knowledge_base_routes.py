@@ -5,8 +5,12 @@ from fastapi import status
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import require_role, verify_token
 from app.db.database import get_db
 
+from app.modules.assistants.repositories.assistant_repository import (
+    assistant_repository,
+)
 from app.modules.assistants.schemas.assistant_knowledge_base_schema import (
     AssistantKnowledgeBaseCreate,
     AssistantKnowledgeBaseResponse
@@ -35,7 +39,8 @@ async def create_mapping(
 
     db: AsyncSession = Depends(
         get_db
-    )
+    ),
+    user=Depends(require_role("admin")),
 ):
 
     try:
@@ -74,8 +79,19 @@ async def list_assistant_knowledge_bases(
 
     db: AsyncSession = Depends(
         get_db
-    )
+    ),
+    user=Depends(verify_token),
 ):
+
+    assistant = await assistant_repository.get_by_id(db, assistant_id)
+    if not assistant:
+        raise HTTPException(status_code=404, detail="Assistant not found")
+    if (
+        user.get("role") != "admin"
+        and assistant.owner_user_id is not None
+        and int(assistant.owner_user_id) != int(user["user_id"])
+    ):
+        raise HTTPException(status_code=403, detail="Access denied to this assistant's knowledge bases")
 
     return await (
         assistant_knowledge_base_service

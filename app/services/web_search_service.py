@@ -8,6 +8,15 @@ from urllib.parse import urlparse
 logger = logging.getLogger("web_search_service")
 
 
+_CONVERSATIONAL_LEAD_RE = re.compile(
+    r"^(?:(?:hi|hello|hey|ok|okay|bro|bhai|please|pls)\s*,?\s*)*"
+    r"(?:(?:can|could|would|will)\s+(?:i|you)\s+(?:please\s+)?(?:get|give|tell|show|share|find|explain)\s+(?:me\s+)?)?"
+    r"(?:(?:tell|give|show|find|explain)\s+(?:me\s+)?)?"
+    r"(?:(?:the|some)\s+)?(?:(?:more?|mor|brief|full|detailed)\s+)?(?:info|information|details|summary|notes)\s+(?:about|on|of|regarding)\s+",
+    flags=re.IGNORECASE,
+)
+
+
 def _sanitize_query(query: str) -> str:
     clean_q = re.sub(
         r"\b(search\s+(the\s+)?web|search\s+online|search\s+internet|google\s+this|browse\s+the\s+web|please|find\s+out)\b",
@@ -16,9 +25,40 @@ def _sanitize_query(query: str) -> str:
         flags=re.IGNORECASE,
     ).strip()
     clean_q = clean_q.split("\n")[0].strip().strip("\"'*")
+    clean_q = re.sub(r"\s+", " ", clean_q).strip()
     if len(clean_q) > 120:
         clean_q = clean_q[:120].strip()
     return clean_q or query.strip()[:100]
+
+
+def _build_query_candidates(clean_q: str) -> List[str]:
+    """Returns ordered query forms: exact sanitized query first, then stripped core topic."""
+    candidates = [clean_q]
+    stripped = _CONVERSATIONAL_LEAD_RE.sub("", clean_q).strip(" ?.!,-")
+    if stripped and stripped.lower() != clean_q.lower():
+        candidates.append(stripped)
+    return candidates
+
+
+def _fetch_ddgs_text(ddgs: Any, clean_q: str, max_results: int) -> List[Dict[str, Any]]:
+    """Queries DDGS text search across cleaned query candidates and fallback backends."""
+    last_exc: Exception | None = None
+    attempts: List[tuple[str, str]] = [
+        (candidate, "auto") for candidate in _build_query_candidates(clean_q)
+    ]
+    attempts.append((_build_query_candidates(clean_q)[-1], "yahoo,wikipedia"))
+
+    for candidate, backend in attempts:
+        try:
+            raw_results = list(ddgs.text(candidate, max_results=max_results, backend=backend))
+            if raw_results:
+                return raw_results
+        except Exception as exc:
+            last_exc = exc
+
+    if last_exc is not None:
+        logger.warning(f"Live web text search error for '{clean_q}': {last_exc}")
+    return []
 
 
 def _extract_domain(url: str) -> str:
@@ -52,27 +92,24 @@ class WebSearchService:
             from ddgs import DDGS
 
             with DDGS() as ddgs:
-                try:
-                    raw_results = list(ddgs.text(clean_q, max_results=max_results))
-                    for item in raw_results:
-                        title = (item.get("title") or "Web Result").strip()
-                        href = (item.get("href") or "").strip()
-                        body = (item.get("body") or "").strip()
-                        if not href or not (title or body):
-                            continue
-                        idx = len(sources) + 1
-                        domain = _extract_domain(href)
-                        sources.append({
-                            "id": idx,
-                            "index": idx,
-                            "title": title,
-                            "url": href,
-                            "domain": domain,
-                            "snippet": body,
-                            "favicon": _build_favicon_url(domain),
-                        })
-                except Exception as text_exc:
-                    logger.warning(f"Live web text search error for '{clean_q}': {text_exc}")
+                raw_results = _fetch_ddgs_text(ddgs, clean_q, max_results=max_results)
+                for item in raw_results:
+                    title = (item.get("title") or "Web Result").strip()
+                    href = (item.get("href") or "").strip()
+                    body = (item.get("body") or "").strip()
+                    if not href or not (title or body):
+                        continue
+                    idx = len(sources) + 1
+                    domain = _extract_domain(href)
+                    sources.append({
+                        "id": idx,
+                        "index": idx,
+                        "title": title,
+                        "url": href,
+                        "domain": domain,
+                        "snippet": body,
+                        "favicon": _build_favicon_url(domain),
+                    })
 
                 if max_images > 0:
                     try:

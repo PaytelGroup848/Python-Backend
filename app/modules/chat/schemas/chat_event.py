@@ -17,3 +17,5 @@ class ChatEvent(
 
     aspect_ratio: str | None = "1024x1024"
     web_search: bool | None = False
+    user_role: str = "guest"
+    user_department: str = "general"

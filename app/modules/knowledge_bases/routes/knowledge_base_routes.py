@@ -8,6 +8,7 @@ from fastapi import status
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import require_role, verify_token
 from app.db.database import get_db
 
 from app.modules.knowledge_bases.schemas.knowledge_base_schema import (
@@ -25,6 +26,14 @@ router = APIRouter(
 )
 
 
+def _can_read_kb(kb, user: dict) -> bool:
+    if user.get("role") == "admin":
+        return True
+    if getattr(kb, "scope", None) == "public_platform":
+        return True
+    owner_id = getattr(kb, "owner_user_id", None)
+    return owner_id is not None and int(owner_id) == int(user["user_id"])
+
 
 @router.post(
     "/",
@@ -37,7 +46,8 @@ async def create_knowledge_base(
 
     db: AsyncSession = Depends(
         get_db
-    )
+    ),
+    user=Depends(require_role("admin")),
 ):
 
     try:
@@ -74,15 +84,18 @@ async def list_knowledge_bases(
 
     db: AsyncSession = Depends(
         get_db
-    )
+    ),
+    user=Depends(verify_token),
 ):
 
-    return await (
+    kbs = await (
         knowledge_base_service
         .list_knowledge_bases(
             db
         )
     )
+    return [kb for kb in kbs if _can_read_kb(kb, user)]
+
 
 @router.get(
     "/{knowledge_base_id}",
@@ -90,7 +103,8 @@ async def list_knowledge_bases(
 )
 async def get_knowledge_base(
     knowledge_base_id: int,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    user=Depends(verify_token),
 ):
 
     knowledge_base = await (
@@ -105,6 +119,12 @@ async def get_knowledge_base(
         raise HTTPException(
             status_code=404,
             detail="Knowledge base not found"
+        )
+
+    if not _can_read_kb(knowledge_base, user):
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied to this knowledge base"
         )
 
     return knowledge_base

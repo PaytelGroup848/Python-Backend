@@ -66,7 +66,11 @@ def clean_suggestion_item(raw_line: str) -> str | None:
     # Step 3: Strip leading bullet symbols if any remain
     line = re.sub(r'^[-*•]\s*', '', line).strip()
 
-    # Step 4: Strip surrounding markdown quotes, asterisks, backticks
+    # Step 4: Strip inline emphasis/code markdown and surrounding punctuation
+    line = re.sub(r'\*\*((?:(?!\*\*).)+)\*\*', r'\1', line)
+    line = re.sub(r'__((?:(?!__).)+)__', r'\1', line)
+    line = re.sub(r'(?<!\w)\*([^*]+)\*(?!\w)', r'\1', line)
+    line = re.sub(r'`([^`]+)`', r'\1', line)
     line = re.sub(r'^[\s*"\'_`]+|[\s*"\'_`]+$', '', line).strip()
 
     # Step 5: Collapse internal whitespace

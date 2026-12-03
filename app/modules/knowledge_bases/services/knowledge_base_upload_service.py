@@ -36,7 +36,8 @@ class KnowledgeBaseUploadService:
         self,
         db: AsyncSession,
         knowledge_base_id: int,
-        file: UploadFile
+        file: UploadFile,
+        uploaded_by: int | None = None,
     ):
 
         # -----------------------------
@@ -93,7 +94,8 @@ class KnowledgeBaseUploadService:
                 file_name=file.filename,
                 file_path=str(file_path),
                 mime_type=file.content_type,
-                file_size=len(content)
+                file_size=len(content),
+                uploaded_by=uploaded_by,
             )
         )
 

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import (
     AsyncSession
 )
 
+from app.core.security import require_role
 from app.db.database import get_db
 
 from app.modules.dataset_records.schemas.dataset_record_create import (
@@ -25,7 +26,8 @@ from app.modules.dataset_records.services.dataset_record_service import (
 
 router = APIRouter(
     prefix="/dataset-records",
-    tags=["Dataset Records"]
+    tags=["Dataset Records"],
+    dependencies=[Depends(require_role("admin"))],
 )
 
 

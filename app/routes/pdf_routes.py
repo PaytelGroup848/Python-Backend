@@ -136,18 +136,22 @@ async def upload_pdf(
         with open(file_path, "wb") as f:
             f.write(content)
 
-        # Ensure active knowledge base exists
+        # Ensure user-scoped personal knowledge base exists (never mix user uploads into platform KBs)
+        user_id = int(user["user_id"])
+        personal_kb_code = f"kb_user_{user_id}"
         kb_result = await db.execute(
-            select(KnowledgeBase).filter(KnowledgeBase.is_active == True).limit(1)
+            select(KnowledgeBase).filter(KnowledgeBase.code == personal_kb_code).limit(1)
         )
         kb = kb_result.scalar_one_or_none()
 
         if not kb:
             kb = KnowledgeBase(
-                name="Default Knowledge Base",
-                code="DEFAULT_KB",
-                description="Default Knowledge Base for document uploads",
+                name=f"Personal Uploads - User {user_id}",
+                code=personal_kb_code,
+                description=f"Private document uploads for user {user_id}",
                 is_active=True,
+                owner_user_id=user_id,
+                scope="user_upload",
                 created_at=datetime.utcnow(),
                 updated_at=datetime.utcnow()
             )
@@ -164,6 +168,7 @@ async def upload_pdf(
             file_size=len(content),
             is_active=True,
             status="processing",
+            uploaded_by=user_id,
             created_at=datetime.utcnow(),
             updated_at=datetime.utcnow()
         )
@@ -235,22 +240,33 @@ async def upload_pdf(
 @router.get("/job-status/{job_id}")
 async def get_job_status(
     job_id: int,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    user=Depends(verify_token),
 ):
 
     result = await db.execute(
-        select(DocumentJob).where(
-            DocumentJob.id == job_id
+        select(DocumentJob, KnowledgeBaseDocument.uploaded_by)
+        .join(
+            KnowledgeBaseDocument,
+            DocumentJob.knowledge_base_document_id == KnowledgeBaseDocument.id,
         )
+        .where(DocumentJob.id == job_id)
     )
 
-    job = result.scalar_one_or_none()
+    row = result.first()
 
-    if not job:
+    if not row:
 
         raise HTTPException(
             status_code=404,
             detail="Job not found"
+        )
+
+    job, owner_id = row
+    if user.get("role") != "admin" and (owner_id is None or int(owner_id) != int(user["user_id"])):
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied to this document job"
         )
 
     return {

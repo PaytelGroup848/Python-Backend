@@ -27,20 +27,22 @@ RUN apt-get update && apt-get install -y \
 # PYTHON DEPENDENCIES
 # -----------------------------
 
-COPY requirements.txt .
-
 ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 ARG TORCH_VERSION=2.5.1
 ARG TORCHVISION_VERSION=0.20.1
 ARG TORCHAUDIO_VERSION=2.5.1
 
+# Install PyTorch in its own cached layer before copying requirements.txt
 RUN pip install --upgrade pip setuptools wheel && \
     pip install --no-cache-dir \
     --index-url https://download.pytorch.org/whl/cu124 \
     torch==2.5.1 \
     torchvision==0.20.1 \
-    torchaudio==2.5.1 && \
-    pip install --prefer-binary \
+    torchaudio==2.5.1
+
+COPY requirements.txt .
+
+RUN pip install --prefer-binary \
     --retries 30 \
     --timeout 300 \
     --no-cache-dir \

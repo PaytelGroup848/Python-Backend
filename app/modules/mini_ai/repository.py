@@ -69,11 +69,12 @@ class MiniAIRepository:
         assistant_id: int,
     ) -> tuple[int | None, int]:
         akb_res = await db.execute(
-            select(AssistantKnowledgeBase.knowledge_base_id).where(
-                AssistantKnowledgeBase.assistant_id == assistant_id
-            )
+            select(AssistantKnowledgeBase.knowledge_base_id)
+            .where(AssistantKnowledgeBase.assistant_id == assistant_id)
+            .order_by(AssistantKnowledgeBase.id.asc())
+            .limit(1)
         )
-        kb_id = akb_res.scalar_one_or_none()
+        kb_id = akb_res.scalars().first()
         if kb_id is None:
             return None, 0
 

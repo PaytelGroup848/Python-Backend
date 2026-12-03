@@ -23,6 +23,8 @@ def test_clean_suggestion_item_prefixes():
         ("- Question: What question should I ask?", "What question should I ask?"),
         ('- "What is immutability?"', "What is immutability?"),
         ("- `Explain async/await`", "Explain async/await"),
+        ("- How does the **Healthcare Quality Index (HQI)** differ?", "How does the Healthcare Quality Index (HQI) differ?"),
+        ("- Explain `asyncio.gather` vs __create_task__ cleanly", "Explain asyncio.gather vs create_task cleanly"),
     ]
 
     for raw, expected in prefix_test_cases:

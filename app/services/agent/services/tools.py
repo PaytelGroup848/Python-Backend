@@ -29,15 +29,21 @@ class DocumentSearchService:
     async def execute(
         query: str,
         role: str,
-        department: str
+        department: str,
+        assistant_id: int | None = None,
+        user_id: int | None = None,
     ) -> ToolResult:
+        if assistant_id is None:
+            return ToolResult(success=True, data={"documents": []})
         try:
             async with AsyncSessionLocal() as db:
                 docs = await search_documents_tool(
                     db=db,
                     query=query,
                     user_role=role,
-                    user_department=department
+                    user_department=department,
+                    assistant_id=assistant_id,
+                    user_id=user_id,
                 )
                 return ToolResult(
                     success=True,
@@ -58,7 +64,8 @@ class RetrievalService:
         query: str,
         assistant_id: int,
         role: str,
-        department: str
+        department: str,
+        user_id: int | None = None,
     ) -> RetrievalResult:
         async with AsyncSessionLocal() as db:
             result = await retrieve_context(
@@ -66,7 +73,8 @@ class RetrievalService:
                 query=query,
                 assistant_id=assistant_id,
                 user_role=role,
-                user_department=department
+                user_department=department,
+                user_id=user_id,
             )
 
             if result.get("needs_general_knowledge"):

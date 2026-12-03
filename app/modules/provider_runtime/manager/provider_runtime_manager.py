@@ -38,21 +38,26 @@ async def _track_usage(
     result: Dict[str, Any],
     latency_ms: int,
 ) -> None:
+    if not user_id or user_id <= 0:
+        return
     usage = result.get("usage", {}) or {}
-    async with AsyncSessionLocal() as db:
-        await usage_tracker.track(
-            db=db,
-            user_id=user_id,
-            api_key_id=None,
-            model_name=result.get("model", "unknown"),
-            provider=provider_name,
-            source="chat",
-            prompt_tokens=usage.get("prompt_tokens", 0),
-            completion_tokens=usage.get("completion_tokens", 0),
-            total_tokens=usage.get("total_tokens", 0),
-            latency_ms=latency_ms,
-        )
-    logger.info(f"USAGE TRACKED ({provider_name}): {usage}")
+    try:
+        async with AsyncSessionLocal() as db:
+            await usage_tracker.track(
+                db=db,
+                user_id=user_id,
+                api_key_id=None,
+                model_name=result.get("model", "unknown"),
+                provider=provider_name,
+                source="chat",
+                prompt_tokens=usage.get("prompt_tokens", 0),
+                completion_tokens=usage.get("completion_tokens", 0),
+                total_tokens=usage.get("total_tokens", 0),
+                latency_ms=latency_ms,
+            )
+        logger.info(f"USAGE TRACKED ({provider_name}): {usage}")
+    except Exception as exc:
+        logger.warning(f"Usage tracking skipped ({provider_name}): {exc}")
 
 
 class ProviderRuntimeManager:
@@ -116,6 +121,7 @@ class ProviderRuntimeManager:
         user_id: int = 0,
         temperature: float = 0.3,
         stream: bool = False,
+        max_tokens: int | None = None,
     ) -> Dict[str, Any]:
         messages = (
             prompt
@@ -134,7 +140,10 @@ class ProviderRuntimeManager:
 
             start_time = time.perf_counter()
             try:
-                result = await provider.generate(messages=messages, temperature=temperature)
+                gen_kwargs: Dict[str, Any] = {"messages": messages, "temperature": temperature}
+                if max_tokens is not None:
+                    gen_kwargs["max_tokens"] = max_tokens
+                result = await provider.generate(**gen_kwargs)
                 latency_ms = int((time.perf_counter() - start_time) * 1000)
                 await provider_health_service.record_success(provider_name, float(latency_ms))
                 await _track_usage(user_id, provider_name, result, latency_ms)

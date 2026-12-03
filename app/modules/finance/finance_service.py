@@ -4,6 +4,7 @@ Enterprise Financial Intelligence Facade
 Orchestrates entity resolution, live pricing, and Silicon Valley direct-response formatting.
 """
 
+import asyncio
 import re
 import logging
 from typing import Optional
@@ -56,11 +57,15 @@ class FinanceService:
         return False
 
     @classmethod
-    async def resolve_and_fetch_quote(cls, query: str) -> Optional[StockQuote]:
+    async def resolve_and_fetch_quote(
+        cls, query: str, chart_range: str = "1M"
+    ) -> Optional[StockQuote]:
         """
-        Resolves entity from natural language and fetches normalized real-time quote.
+        Resolves entity from natural language off the event loop and fetches normalized real-time quote.
         """
-        resolution = ticker_resolver.resolve_from_query(query, allow_live_search=True)
+        resolution = await asyncio.to_thread(
+            ticker_resolver.resolve_from_query, query, True
+        )
         if not resolution:
             return None
 
@@ -70,7 +75,8 @@ class FinanceService:
             display_name=display_name,
             exchange=exchange,
             currency=currency,
-            asset_type=asset_type
+            asset_type=asset_type,
+            chart_range=chart_range,
         )
 
     @classmethod
@@ -117,13 +123,20 @@ class FinanceService:
         """
         High-level facade: Resolves, fetches, and returns structured prompt context in one call.
         """
+        _, ctx = await cls.resolve_quote_and_context(query)
+        return ctx
+
+    @classmethod
+    async def resolve_quote_and_context(
+        cls, query: str
+    ) -> tuple[Optional[dict], Optional[str]]:
         try:
             quote = await cls.resolve_and_fetch_quote(query)
             if quote:
-                return cls.format_market_context_card(quote)
+                return quote.model_dump(), cls.format_market_context_card(quote)
         except Exception as exc:
             logger.error(f"Error resolving market context for '{query}': {exc}")
-        return None
+        return None, None
 
 
 finance_service = FinanceService()

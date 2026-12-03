@@ -11,9 +11,16 @@ async def finance_node(state: AgentState):
     query = (state.get("rewritten_query") or "").strip() or state["query"]
 
     from app.modules.finance.finance_service import finance_service
+    quote_card = None
     market_context = None
     try:
-        market_context = await finance_service.get_market_context(query)
+        quote_card, market_context = await finance_service.resolve_quote_and_context(query)
+        stream_handler = state.get("stream_handler")
+        if quote_card and stream_handler is not None:
+            await stream_handler({
+                "type": "finance_card",
+                "card": quote_card,
+            })
     except Exception as exc:
         logger.warning(f"Market context retrieval error in finance_node: {exc}")
 

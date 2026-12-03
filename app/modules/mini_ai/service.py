@@ -83,7 +83,8 @@ class MiniAIService:
         if upload_file is not None and upload_file.filename:
             ext = os.path.splitext(upload_file.filename)[1].lower()
             if ext not in ALLOWED_EXTENSIONS:
-                raise ValueError("Allowed file types: .txt, .csv, .pdf")
+                allowed = ", ".join(sorted(ALLOWED_EXTENSIONS))
+                raise ValueError(f"Allowed file types: {allowed}")
             file_bytes = await upload_file.read()
             if len(file_bytes) > MAX_FILE_BYTES:
                 raise ValueError("File exceeds maximum size of 5 MB.")
@@ -129,6 +130,7 @@ class MiniAIService:
             file_size=len(file_bytes) if file_bytes else None,
             is_active=True,
             status="completed",
+            uploaded_by=user_id,
         )
         db.add(kbd)
         await db.flush()
@@ -181,7 +183,7 @@ class MiniAIService:
                 system_prompt=cleaned_prompt,
                 owner_user_id=user_id,
                 is_custom=True,
-                strict_rag=True,
+                strict_rag=bool(raw_texts),
                 is_active=True,
             )
             db.add(assistant)
@@ -206,6 +208,8 @@ class MiniAIService:
                 code=f"kb_mini_{user_id}_{unique_suffix}",
                 description=f"Private knowledge base for user {user_id}",
                 is_active=True,
+                owner_user_id=user_id,
+                scope="mini_ai_private",
             )
             db.add(kb)
             await db.flush()
@@ -420,6 +424,9 @@ class MiniAIService:
                 os.remove(file_path)
             except OSError:
                 pass
+        _, remaining_chunks = await mini_ai_repository.get_kb_and_chunk_count(db, assistant.id)
+        if remaining_chunks == 0 and assistant.config is not None:
+            assistant.config.rag_enabled = False
         await invalidate_kb_cache(kb_id)
 
     async def get_insights(

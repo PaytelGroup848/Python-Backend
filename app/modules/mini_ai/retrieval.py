@@ -1,3 +1,4 @@
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.assistant import Assistant
@@ -7,6 +8,7 @@ from app.modules.mini_ai.schemas import PublicChatMessage, PublicChatResponse
 from app.modules.provider_runtime.manager.provider_runtime_manager import (
     provider_runtime_manager,
 )
+from app.services.agent.prompts import GREETING_OPENERS
 from app.services.vector_service import semantic_search
 
 STRICT_EVIDENCE_DISTANCE_THRESHOLD = 0.72
@@ -22,10 +24,18 @@ async def retrieve_bot_context(
     assistant_id: int,
     query: str,
     limit: int = 5,
+    owner_user_id: int | None = None,
 ) -> tuple[list[dict], bool]:
     kb_id, _ = await mini_ai_repository.get_kb_and_chunk_count(db, assistant_id)
     if kb_id is None:
         return [], False
+
+    resolved_owner_id = owner_user_id
+    if resolved_owner_id is None:
+        owner_res = await db.execute(
+            select(Assistant.owner_user_id).where(Assistant.id == assistant_id)
+        )
+        resolved_owner_id = owner_res.scalar_one_or_none()
 
     raw_rows = await semantic_search(
         db=db,
@@ -34,6 +44,7 @@ async def retrieve_bot_context(
         user_department="personal",
         user_role="employee",
         limit=limit,
+        user_id=resolved_owner_id,
     )
     rows: list[dict] = []
     for item in raw_rows:
@@ -62,7 +73,27 @@ async def generate_public_bot_answer(
     message: str,
     history: list[PublicChatMessage],
 ) -> PublicChatResponse:
-    rows, has_evidence = await retrieve_bot_context(db, assistant.id, message, limit=5)
+    normalized_greeting = (message or "").strip().lower().rstrip("!.,? ")
+    if normalized_greeting in GREETING_OPENERS:
+        welcome = (assistant.welcome_message or "").strip()
+        greeting_reply = (
+            welcome
+            or f"Hello! I'm {assistant.name}. How can I help you today?"
+        )
+        return PublicChatResponse(
+            answer=greeting_reply,
+            sources=[],
+            grounded=False,
+            fallback_triggered=False,
+        )
+
+    rows, has_evidence = await retrieve_bot_context(
+        db,
+        assistant.id,
+        message,
+        limit=5,
+        owner_user_id=assistant.owner_user_id,
+    )
 
     if assistant.strict_rag and not has_evidence:
         await record_gap(db, assistant.id, message)
@@ -114,12 +145,17 @@ async def generate_public_bot_answer(
         chat_messages.append({"role": item.role, "content": item.content})
     chat_messages.append({"role": "user", "content": message.strip()})
 
-    raw_answer = await provider_runtime_manager.generate_response(
+    raw_result = await provider_runtime_manager.generate_response(
         chat_messages,
+        user_id=int(assistant.owner_user_id or 0),
         temperature=0.25 if assistant.strict_rag else 0.6,
         max_tokens=900,
     )
-    answer = str(raw_answer or "").strip()
+    answer = (
+        str(raw_result.get("response") or "")
+        if isinstance(raw_result, dict)
+        else str(raw_result or "")
+    ).strip()
 
     if assistant.strict_rag and (not answer or INSUFFICIENT_MARKER in answer):
         await record_gap(db, assistant.id, message)

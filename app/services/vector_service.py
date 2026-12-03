@@ -87,6 +87,30 @@ from app.modules.mini_ai.cache import get_kb_cache_version
 RRF_K = 60
 
 
+_ACCESS_FILTER_SQL = """
+    kb.is_active IS TRUE
+    AND (
+        (
+            kb.scope = 'public_platform'
+            AND (d.access_level IS NULL OR d.access_level != 'private')
+            AND (
+                d.department = :user_department
+                OR d.department = 'general'
+                OR d.department IS NULL
+            )
+        )
+        OR (
+            :user_id > 0
+            AND (
+                kb.owner_user_id = :user_id
+                OR kbd.uploaded_by = :user_id
+                OR d.uploaded_by = :user_id
+            )
+        )
+    )
+"""
+
+
 async def semantic_search(
 
     db: AsyncSession,
@@ -100,6 +124,8 @@ async def semantic_search(
     user_role: str,
 
     limit: int = 5,
+
+    user_id: int | None = None,
 ):
 
     # =========================
@@ -108,7 +134,7 @@ async def semantic_search(
 
     query = query.strip().lower()
 
-    if not query:
+    if not query or not knowledge_base_ids:
 
         return []
 
@@ -121,6 +147,7 @@ async def semantic_search(
         return []
 
     limit = min(limit, 20)
+    authorized_user_id = int(user_id) if user_id is not None and int(user_id) > 0 else -1
 
     # =========================
     # CACHE KEY
@@ -131,7 +158,8 @@ async def semantic_search(
     cache_key = (
 
         f"semantic_search:"
-        f"v{kb_version}:"
+        f"v2:{kb_version}:"
+        f"uid={authorized_user_id}:"
         f"{query}:"
         f"{sorted(knowledge_base_ids)}:"
         f"{user_department}:"
@@ -198,7 +226,7 @@ async def semantic_search(
     # VECTOR SEARCH SQL
     # =========================
 
-    vector_sql = text("""
+    vector_sql = text(f"""
 
         SELECT
             d.id,
@@ -215,20 +243,15 @@ async def semantic_search(
         JOIN knowledge_base_documents kbd
             ON d.knowledge_base_document_id = kbd.id
 
+        JOIN knowledge_bases kb
+            ON kbd.knowledge_base_id = kb.id
+
         WHERE
 
             kbd.knowledge_base_id = ANY(:knowledge_base_ids)
 
             AND
-
-            (
-
-                d.department = :user_department
-                OR d.department = 'general'
-                OR d.department IS NULL
-                OR :user_role = 'admin'
-                OR :user_role = 'employee'
-            )
+            {_ACCESS_FILTER_SQL}
 
         ORDER BY d.embedding <=> CAST(
             :embedding AS vector
@@ -241,7 +264,7 @@ async def semantic_search(
     # KEYWORD SEARCH SQL (PostgreSQL FTS BM25)
     # =========================
 
-    keyword_sql = text("""
+    keyword_sql = text(f"""
 
         SELECT
             d.id,
@@ -255,6 +278,9 @@ async def semantic_search(
 
         JOIN knowledge_base_documents kbd
             ON d.knowledge_base_document_id = kbd.id
+
+        JOIN knowledge_bases kb
+            ON kbd.knowledge_base_id = kb.id
 
         WHERE
 
@@ -271,13 +297,8 @@ async def semantic_search(
 
             d.content_tsv @@ plainto_tsquery('simple', :raw_query)
 
-            AND (
-                d.department = :user_department
-                OR d.department = 'general'
-                OR d.department IS NULL
-                OR :user_role = 'admin'
-                OR :user_role = 'employee'
-            )
+            AND
+            {_ACCESS_FILTER_SQL}
 
         ORDER BY ts_rank_cd(d.content_tsv, plainto_tsquery('simple', :raw_query)) DESC
 
@@ -307,8 +328,7 @@ async def semantic_search(
                     "knowledge_base_ids":
                       knowledge_base_ids,
 
-                    "user_role":
-                    user_role
+                    "user_id": authorized_user_id,
                 }
             ),
 
@@ -350,7 +370,7 @@ async def semantic_search(
 
                     "knowledge_base_ids": knowledge_base_ids,
 
-                    "user_role": user_role,
+                    "user_id": authorized_user_id,
                 }
             ),
 
@@ -466,48 +486,34 @@ async def semantic_search_datasets(
     limit = min(max(1, limit), 20)
 
     try:
-        if domain and domain.strip().lower() not in ["general", "all", "universal", "none"]:
-            clean_domain = domain.strip().lower()
-            query_sql = text("""
-                SELECT 
-                    dr.id,
-                    dr.input_text AS content,
-                    dr.metadata_json,
-                    d.name AS dataset_name,
-                    d.domain AS dataset_domain,
-                    (dr.embedding <=> CAST(:emb AS vector)) AS distance
-                FROM dataset_records dr
-                JOIN datasets d ON d.id = dr.dataset_id
-                WHERE dr.embedding IS NOT NULL
-                  AND (LOWER(d.domain) = :domain OR LOWER(d.domain) LIKE :domain_like)
-                ORDER BY dr.embedding <=> CAST(:emb AS vector) ASC
-                LIMIT :limit
-            """)
-            params = {
-                "emb": embedding_str,
-                "domain": clean_domain,
-                "domain_like": f"%{clean_domain}%",
-                "limit": limit
-            }
-        else:
-            query_sql = text("""
-                SELECT 
-                    dr.id,
-                    dr.input_text AS content,
-                    dr.metadata_json,
-                    d.name AS dataset_name,
-                    d.domain AS dataset_domain,
-                    (dr.embedding <=> CAST(:emb AS vector)) AS distance
-                FROM dataset_records dr
-                JOIN datasets d ON d.id = dr.dataset_id
-                WHERE dr.embedding IS NOT NULL
-                ORDER BY dr.embedding <=> CAST(:emb AS vector) ASC
-                LIMIT :limit
-            """)
-            params = {
-                "emb": embedding_str,
-                "limit": limit
-            }
+        clean_domain = (domain or "general").strip().lower()
+        if clean_domain in {"all", "universal", "none", ""}:
+            clean_domain = "general"
+
+        domain_filter = (
+            "LOWER(d.domain) IN ('general', 'public')"
+            if clean_domain == "general"
+            else "(LOWER(d.domain) = :domain OR LOWER(d.domain) LIKE :domain_like)"
+        )
+        query_sql = text(f"""
+            SELECT
+                dr.id,
+                dr.input_text AS content,
+                dr.metadata_json,
+                d.name AS dataset_name,
+                d.domain AS dataset_domain,
+                (dr.embedding <=> CAST(:emb AS vector)) AS distance
+            FROM dataset_records dr
+            JOIN datasets d ON d.id = dr.dataset_id
+            WHERE dr.embedding IS NOT NULL
+              AND {domain_filter}
+            ORDER BY dr.embedding <=> CAST(:emb AS vector) ASC
+            LIMIT :limit
+        """)
+        params: dict[str, object] = {"emb": embedding_str, "limit": limit}
+        if clean_domain != "general":
+            params["domain"] = clean_domain
+            params["domain_like"] = f"%{clean_domain}%"
 
         res = await db.execute(query_sql, params)
         rows = res.fetchall()

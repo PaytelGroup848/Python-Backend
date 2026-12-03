@@ -119,7 +119,11 @@ async def chat(
     }
 
 
-async def _assert_assistant_access(assistant_id: int | None, user_id: int) -> None:
+async def _assert_assistant_access(
+    assistant_id: int | None,
+    user_id: int,
+    user_role: str = "guest",
+) -> None:
     if assistant_id is None:
         return
     from app.db.database import AsyncSessionLocal
@@ -131,7 +135,7 @@ async def _assert_assistant_access(assistant_id: int | None, user_id: int) -> No
     if (
         assistant is not None
         and assistant.owner_user_id is not None
-        and assistant.owner_user_id != user_id
+        and (user_role.lower() == "guest" or assistant.owner_user_id != user_id)
     ):
         raise HTTPException(
             status_code=403,
@@ -148,7 +152,7 @@ async def agent_chat(
         verify_token
     )
 ):
-    await _assert_assistant_access(req.assistant_id, user["user_id"])
+    await _assert_assistant_access(req.assistant_id, user["user_id"], user.get("role", "guest"))
 
     if not req.session_id:
 
@@ -198,7 +202,7 @@ async def agent_chat_stream(
     req: ChatRequest,
     user=Depends(verify_token)
 ):
-    await _assert_assistant_access(req.assistant_id, user["user_id"])
+    await _assert_assistant_access(req.assistant_id, user["user_id"], user.get("role", "guest"))
     if not req.session_id:
         req.session_id = str(uuid.uuid4())
 

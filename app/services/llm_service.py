@@ -117,7 +117,8 @@ async def get_fastest_response(
            assistant_id=None,
            user_department=user_department,
            user_role=user_role,
-           top_k=3
+           top_k=3,
+           user_id=user_id,
         )
 
        context = rag_result["context"]

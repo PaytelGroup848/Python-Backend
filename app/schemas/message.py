@@ -11,6 +11,7 @@ class MessageResponse(BaseModel):
     content: str
     images: list[dict[str, Any]] | None = None
     sources: list[dict[str, Any]] | None = None
+    finance_card: dict[str, Any] | None = None
     created_at: datetime
 
     @model_validator(mode="before")
@@ -21,6 +22,7 @@ class MessageResponse(BaseModel):
             if isinstance(meta, dict):
                 data.setdefault("images", meta.get("images"))
                 data.setdefault("sources", meta.get("sources"))
+                data.setdefault("finance_card", meta.get("finance_card"))
             return data
 
         meta = getattr(data, "metadata_json", None)
@@ -31,6 +33,7 @@ class MessageResponse(BaseModel):
                 "content": data.content,
                 "images": meta.get("images"),
                 "sources": meta.get("sources"),
+                "finance_card": meta.get("finance_card"),
                 "created_at": data.created_at,
             }
         return data

@@ -151,6 +151,11 @@ EQUITY_REGISTRY: dict[str, Tuple[str, str, str, str, AssetType]] = {
     "crude oil": ("CL=F", "Crude Oil Futures", "NYMEX", "USD", AssetType.COMMODITY),
 }
 
+# Reverse lookup by canonical symbol (e.g. HDFCBANK.NS -> HDFC Bank Limited)
+_SYMBOL_INDEX: dict[str, Tuple[str, str, str, str, AssetType]] = {
+    entry[0].upper(): entry for entry in EQUITY_REGISTRY.values()
+}
+
 
 class TickerResolver:
     """
@@ -175,6 +180,11 @@ class TickerResolver:
         """
         norm_q = cls.normalize_text(query)
 
+        # 0. Exact canonical symbol lookup (e.g. "HDFCBANK.NS", "^NSEI", "AAPL")
+        upper_raw = query.strip().upper()
+        if upper_raw in _SYMBOL_INDEX:
+            return _SYMBOL_INDEX[upper_raw]
+
         # 1. Exact match in full query (e.g. "reliance")
         if norm_q in EQUITY_REGISTRY:
             return EQUITY_REGISTRY[norm_q]
@@ -190,6 +200,8 @@ class TickerResolver:
         direct_ticker_match = re.search(r"\b([A-Z0-9\^]{2,10}(\.NS|\.BO|-USD)?)\b", query)
         if direct_ticker_match:
             cand = direct_ticker_match.group(1).upper()
+            if cand in _SYMBOL_INDEX:
+                return _SYMBOL_INDEX[cand]
             if cand.endswith((".NS", ".BO")):
                 return (cand, cand, "NSE" if cand.endswith(".NS") else "BSE", "INR", AssetType.EQUITY)
             if cand.startswith("^"):
@@ -197,28 +209,120 @@ class TickerResolver:
 
         # 4. Dynamic Live Search Fallback (Only executed when explicitly allowed during quote fetch)
         if allow_live_search:
-            try:
-                # Strip common stop words to isolate company candidate
-                cleaned = re.sub(
-                    r"\b(share|stock|equity|price|rate|quote|today|target|analysis|value|ka|ki|ke|kya|hai|kitna|aaj|current|live)\b",
-                    "",
-                    norm_q,
-                    flags=re.IGNORECASE
-                ).strip()
-                if cleaned and len(cleaned) >= 2:
-                    import yfinance as yf
-                    search_res = yf.Search(cleaned)
-                    if search_res and getattr(search_res, "quotes", None):
-                        top = search_res.quotes[0]
-                        sym = top.get("symbol")
-                        short_name = top.get("shortname") or top.get("longname") or sym
-                        exch = top.get("exchDisp") or ("NSE" if str(sym).endswith(".NS") else "US")
-                        curr = "INR" if str(sym).endswith((".NS", ".BO")) else "USD"
-                        return (sym, short_name, exch, curr, AssetType.EQUITY)
-            except Exception:
-                pass
+            cleaned = re.sub(
+                r"\b(share|stock|equity|price|rate|quote|today|target|analysis|value|ka|ki|ke|kya|hai|kitna|aaj|current|live)\b",
+                "",
+                norm_q,
+                flags=re.IGNORECASE
+            ).strip()
+            if cleaned and len(cleaned) >= 2:
+                matches = cls._live_search_quotes(cleaned, limit=1)
+                if matches:
+                    return matches[0]
 
         return None
+
+    @staticmethod
+    def _live_search_quotes(query: str, limit: int = 6) -> list[tuple[str, str, str, str, AssetType]]:
+        """Shared Yahoo Finance search helper normalizing exchange and currency."""
+        matches: list[tuple[str, str, str, str, AssetType]] = []
+        try:
+            import yfinance as yf
+            search_res = yf.Search(query)
+            for top in (getattr(search_res, "quotes", None) or [])[:limit]:
+                sym = top.get("symbol")
+                if not sym:
+                    continue
+                short_name = top.get("shortname") or top.get("longname") or sym
+                exch = top.get("exchDisp") or ("NSE" if str(sym).endswith(".NS") else "US")
+                curr = "INR" if str(sym).endswith((".NS", ".BO")) else "USD"
+                matches.append((sym, short_name, exch, curr, AssetType.EQUITY))
+        except Exception:
+            pass
+        return matches
+
+    @classmethod
+    def search_suggestions(cls, query: str, limit: int = 8) -> list[tuple[str, str, str, str, AssetType]]:
+        """Returns matching ticker suggestions from local registry first, then live Yahoo search."""
+        norm_q = cls.normalize_text(query)
+        if not norm_q:
+            return []
+
+        results: list[tuple[str, str, str, str, AssetType]] = []
+        seen_symbols: set[str] = set()
+
+        for key, item in EQUITY_REGISTRY.items():
+            sym, name, *_ = item
+            if sym in seen_symbols:
+                continue
+            if norm_q in key or norm_q in name.lower() or norm_q in sym.lower():
+                seen_symbols.add(sym)
+                results.append(item)
+                if len(results) >= limit:
+                    return results
+
+        for item in cls._live_search_quotes(norm_q, limit=limit):
+            if item[0] not in seen_symbols:
+                seen_symbols.add(item[0])
+                results.append(item)
+                if len(results) >= limit:
+                    break
+
+        return results
+
+    @classmethod
+    def resolve_all_from_query(
+        cls,
+        query: str,
+        max_tickers: int = 3,
+    ) -> list[tuple[str, str, str, str, AssetType]]:
+        """Resolves up to max_tickers distinct equities/indices/assets mentioned in a query."""
+        norm_q = cls.normalize_text(query)
+        if not norm_q:
+            return []
+
+        found: list[tuple[str, str, str, str, AssetType]] = []
+        seen_symbols: set[str] = set()
+        consumed_spans: list[tuple[int, int]] = []
+
+        def _overlaps(start: int, end: int) -> bool:
+            return any(not (end <= s or start >= e) for s, e in consumed_spans)
+
+        for key in sorted(EQUITY_REGISTRY.keys(), key=len, reverse=True):
+            for match in re.finditer(rf"\b{re.escape(key)}\b", norm_q):
+                if _overlaps(match.start(), match.end()):
+                    continue
+                entry = EQUITY_REGISTRY[key]
+                if entry[0] not in seen_symbols:
+                    seen_symbols.add(entry[0])
+                    consumed_spans.append((match.start(), match.end()))
+                    found.append(entry)
+                    if len(found) >= max_tickers:
+                        return found
+
+        for match in re.finditer(r"\b([A-Z0-9\^]{2,12}(\.NS|\.BO|-USD)?)\b", query):
+            cand = match.group(1).upper()
+            if cand in seen_symbols:
+                continue
+            if cand in _SYMBOL_INDEX:
+                entry = _SYMBOL_INDEX[cand]
+            elif cand.endswith((".NS", ".BO")):
+                entry = (cand, cand, "NSE" if cand.endswith(".NS") else "BSE", "INR", AssetType.EQUITY)
+            elif cand.startswith("^"):
+                entry = (cand, cand, "INDEX", "INR", AssetType.INDEX)
+            else:
+                continue
+            seen_symbols.add(entry[0])
+            found.append(entry)
+            if len(found) >= max_tickers:
+                return found
+
+        if not found:
+            single = cls.resolve_from_query(query, allow_live_search=True)
+            if single is not None:
+                found.append(single)
+
+        return found
 
 
 ticker_resolver = TickerResolver()

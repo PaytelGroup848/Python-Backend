@@ -11,6 +11,10 @@ from app.modules.ingestion.schemas.parsed_document import (
     ParsedDocument
 )
 
+from app.modules.pipeline_runtime.schemas.chunk_configuration import (
+    ChunkConfiguration
+)
+
 
 class BaseChunker(
     ABC
@@ -36,7 +40,7 @@ class BaseChunker(
     async def chunk(
         self,
         parsed_document: ParsedDocument,
-        configuration: dict
+        configuration: ChunkConfiguration
     ) -> list[DocumentChunk]:
         """
         Convert a parsed document into normalized chunks.

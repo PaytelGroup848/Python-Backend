@@ -2,6 +2,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     Column,
+    ForeignKey,
     Integer,
     String,
     Boolean,
@@ -43,6 +44,21 @@ class KnowledgeBase(Base):
         Boolean,
         default=True,
         nullable=False
+    )
+
+    owner_user_id = Column(
+        Integer,
+        ForeignKey("users.id", name="fk_kb_owner_user_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    scope = Column(
+        String(32),
+        default="user_upload",
+        server_default="user_upload",
+        nullable=False,
+        index=True,
     )
 
     created_at = Column(

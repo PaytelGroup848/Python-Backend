@@ -736,6 +736,8 @@ app.include_router(
     dataset_builder_router
 )
 
+from app.modules.finance.routes import router as finance_router
+from app.modules.discover.routes import router as discover_router
 from app.modules.mini_ai.public_routes import router as mini_ai_public_router
 from app.modules.mini_ai.routes import router as mini_ai_router
 
@@ -753,6 +755,14 @@ app.include_router(
 
 app.include_router(
     mini_ai_public_router
+)
+
+app.include_router(
+    finance_router
+)
+
+app.include_router(
+    discover_router
 )
 
 app.include_router(

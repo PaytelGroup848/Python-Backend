@@ -276,7 +276,10 @@ async def websocket_chat(
                 if (
                     target_assistant is not None
                     and target_assistant.owner_user_id is not None
-                    and int(target_assistant.owner_user_id) != int(user_id)
+                    and (
+                        role == "guest"
+                        or int(target_assistant.owner_user_id) != int(user_id)
+                    )
                 ):
                     await websocket.send_json({
                         "type": "error",
@@ -476,6 +479,8 @@ async def websocket_chat(
 
                     aspect_ratio=data.get("aspect_ratio") or "1024x1024",
                     web_search=bool(data.get("web_search", False)),
+                    user_role=str(role or "guest"),
+                    user_department=str(payload.get("department") or "general"),
                 )
 
                 allowed = await (

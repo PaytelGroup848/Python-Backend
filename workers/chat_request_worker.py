@@ -66,6 +66,8 @@ async def handle_single_chat_request(message_id: str, payload: dict):
             aspect_ratio = data.get("aspect_ratio") or "1024x1024"
             web_search = bool(data.get("web_search", False))
             attached_docs = data.get("documents") or data.get("attached_docs")
+            user_role = str(data.get("user_role") or "guest")
+            user_department = str(data.get("user_department") or "general")
 
             if not query:
                 raise ValueError("Query is required")
@@ -96,13 +98,19 @@ async def handle_single_chat_request(message_id: str, payload: dict):
             # Token streaming callback for run_agent
             captured_images: list[dict] = []
             captured_sources: list[dict] = []
+            captured_finance_card: dict | None = None
 
             async def stream_callback(event: dict):
-                nonlocal first_token_emitted, captured_images, captured_sources
+                nonlocal first_token_emitted, captured_images, captured_sources, captured_finance_card
                 # Check user cancellation mid-stream
                 if conversation_id:
                     if await redis_client.get(f"chat:stopped:{conversation_id}"):
                         raise asyncio.CancelledError(f"User stopped conversation {conversation_id}")
+
+                if event.get("type") == "finance_card":
+                    card = event.get("card")
+                    if isinstance(card, dict) and card:
+                        captured_finance_card = card
 
                 if event.get("type") == "sources":
                     imgs = event.get("images")
@@ -137,8 +145,8 @@ async def handle_single_chat_request(message_id: str, payload: dict):
                 session_id=str(conversation_id),
                 user_id=int(user_id) if user_id and user_id.isdigit() else 1,
                 assistant_id=int(assistant_id) if assistant_id is not None else None,
-                user_role="employee",
-                user_department="general",
+                user_role=user_role,
+                user_department=user_department,
                 aspect_ratio=aspect_ratio,
                 web_search=web_search,
                 stream_handler=stream_callback,
@@ -174,8 +182,9 @@ async def handle_single_chat_request(message_id: str, payload: dict):
                             {
                                 "images": captured_images,
                                 "sources": captured_sources,
+                                "finance_card": captured_finance_card,
                             }
-                            if (captured_images or captured_sources)
+                            if (captured_images or captured_sources or captured_finance_card)
                             else None
                         )
                         assistant_msg = Message(

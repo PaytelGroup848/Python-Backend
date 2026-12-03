@@ -38,6 +38,7 @@ from app.modules.datasets.services.dataset_snapshot_service import (
     dataset_snapshot_service,
 )
 
+from app.core.security import require_role
 from app.modules.datasets.schemas.dataset_snapshot_response import (
     DatasetSnapshotResponse,
 )
@@ -46,6 +47,8 @@ router = APIRouter(
     prefix="/datasets",
 
     tags=["Datasets"],
+
+    dependencies=[Depends(require_role("admin"))],
 
 )
 
@@ -274,4 +277,4 @@ async def create_dataset_snapshot(
         snapshot_code=data.snapshot_code,
         batch_size=data.batch_size,
         snapshot_metadata=data.snapshot_metadata,
-    )
+    )

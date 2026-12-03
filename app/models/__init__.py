@@ -188,3 +188,4 @@ from app.modules.tokenizers.models.tokenizer_version import TokenizerVersion
 from app.modules.tokenizers.models.tokenizer_version_artifact import TokenizerVersionArtifact
 from app.models.generated_image import GeneratedImage
 from app.models.guest_refund_job import GuestRefundJob
+from app.modules.discover.models import DiscoverStory

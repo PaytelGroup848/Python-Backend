@@ -70,7 +70,7 @@ def _should_auto_search(query: str) -> bool:
 
 
 def router(state: AgentState):
-    if state.get("is_custom") and state.get("strict_rag"):
+    if state.get("is_custom") and (state.get("strict_rag") or state.get("rag_enabled")):
         return "retrieve"
 
     intent = state.get("intent")

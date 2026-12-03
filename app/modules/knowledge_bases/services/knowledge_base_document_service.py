@@ -29,7 +29,9 @@ class KnowledgeBaseDocumentService:
 
         mime_type: str | None = None,
 
-        file_size: int | None = None
+        file_size: int | None = None,
+
+        uploaded_by: int | None = None,
     ):
 
         knowledge_base = (
@@ -75,6 +77,8 @@ class KnowledgeBaseDocumentService:
 
                 file_size=
                 file_size,
+
+                uploaded_by=uploaded_by,
 
                 status="pending"
             )

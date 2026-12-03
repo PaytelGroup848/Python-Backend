@@ -53,6 +53,7 @@ async def _resolve_public_bot(db: AsyncSession, share_slug: str, request: Reques
     return assistant, origin, owner_entitlements
 
 
+@router.options("/bots/{share_slug}")
 @router.options("/bots/{share_slug}/chat")
 @router.options("/bots/{share_slug}/leads")
 async def public_bot_preflight(
@@ -174,6 +175,31 @@ _WIDGET_JS = r"""(function(){
     m.style.cssText="max-width:85%;padding:8px 11px;border-radius:12px;white-space:pre-wrap;word-break:break-word;"+(role==="user"?"align-self:flex-end;background:"+color+";color:#fff":"align-self:flex-start;background:#fff;color:#0f172a;border:1px solid #e2e8f0");
     log.appendChild(m);log.scrollTop=log.scrollHeight;return m;
   }
+  function showLeadForm(firstQ){
+    if(log.querySelector("[data-lead-form]"))return;
+    var card=document.createElement("form");
+    card.setAttribute("data-lead-form","1");
+    card.style.cssText="background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px;align-self:stretch";
+    var lbl=document.createElement("div");lbl.textContent="Leave your contact details";lbl.style.cssText="font-weight:600;font-size:12px;color:#0f172a";
+    var nm=document.createElement("input");nm.placeholder="Your name";nm.required=true;nm.style.cssText="border:1px solid #cbd5e1;border-radius:8px;padding:6px 8px;font-size:12px";
+    var ct=document.createElement("input");ct.placeholder="Email or phone";ct.required=true;ct.style.cssText="border:1px solid #cbd5e1;border-radius:8px;padding:6px 8px;font-size:12px";
+    var sub=document.createElement("button");sub.type="submit";sub.textContent="Send details";sub.style.cssText="background:"+color+";color:#fff;border:none;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:600;cursor:pointer";
+    card.appendChild(lbl);card.appendChild(nm);card.appendChild(ct);card.appendChild(sub);
+    log.appendChild(card);log.scrollTop=log.scrollHeight;
+    card.onsubmit=function(ev){
+      ev.preventDefault();
+      var nameVal=nm.value.trim(),contactVal=ct.value.trim();
+      if(!nameVal||!contactVal)return;
+      sub.disabled=true;sub.textContent="Saving...";
+      fetch(base+"/public/bots/"+encodeURIComponent(slug)+"/leads",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({visitor_name:nameVal,visitor_contact:contactVal,first_question:firstQ})
+      }).then(function(r){
+        if(r.ok){card.remove();addMsg("assistant","Thanks! Our team received your details and will reach out soon.");}
+        else{sub.disabled=false;sub.textContent="Retry";}
+      }).catch(function(){sub.disabled=false;sub.textContent="Retry";});
+    };
+  }
   var loaded=false,hist=[];
   function toggle(){
     var open=box.style.display==="flex";
@@ -196,7 +222,10 @@ _WIDGET_JS = r"""(function(){
       body:JSON.stringify({message:q,history:hist.slice(-4)})
     }).then(function(r){return r.json().then(function(d){return {ok:r.ok,d:d}})}).then(function(res){
       wait.textContent=res.ok?res.d.answer:(res.d.detail||"Error generating reply.");
-      if(res.ok){hist.push({role:"user",content:q},{role:"assistant",content:res.d.answer});}
+      if(res.ok){
+        hist.push({role:"user",content:q},{role:"assistant",content:res.d.answer});
+        if(res.d.fallback_triggered)showLeadForm(q);
+      }
     }).catch(function(){wait.textContent="Network error. Please retry.";}).finally(function(){snd.disabled=false;});
   };
 })();"""

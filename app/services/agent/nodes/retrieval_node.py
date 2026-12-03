@@ -26,12 +26,14 @@ async def _retrieve_kb_context(state: AgentState) -> tuple[str, list[Any], bool,
     if not state.get("rag_enabled") or assistant_id is None:
         return "", [], False, ""
 
+    user_id = state.get("user_id")
     query_to_use = (state.get("rewritten_query") or "").strip() or state["query"]
     result = await RetrievalService.retrieve(
         query=query_to_use,
         assistant_id=assistant_id,
         role=state["user_role"],
         department=state["user_department"],
+        user_id=user_id,
     )
 
     res_context = result.get("context", "") if isinstance(result, dict) else getattr(result, "context", "")
@@ -42,6 +44,7 @@ async def _retrieve_kb_context(state: AgentState) -> tuple[str, list[Any], bool,
             assistant_id=assistant_id,
             role=state["user_role"],
             department=state["user_department"],
+            user_id=user_id,
         )
         res_context = result.get("context", "") if isinstance(result, dict) else getattr(result, "context", "")
 
@@ -83,10 +86,17 @@ async def _load_attached_doc_context(state: AgentState, res_sources: list[Any]) 
         if not filename:
             return ""
 
+        user_id = state.get("user_id")
+        if user_id is None:
+            return ""
+
         async with AsyncSessionLocal() as db:
             kb_res = await db.execute(
                 select(KnowledgeBaseDocument)
-                .filter(KnowledgeBaseDocument.file_name == filename)
+                .filter(
+                    KnowledgeBaseDocument.file_name == filename,
+                    KnowledgeBaseDocument.uploaded_by == int(user_id),
+                )
                 .order_by(KnowledgeBaseDocument.id.desc())
                 .limit(1)
             )
@@ -177,9 +187,13 @@ async def retrieval_node(state: AgentState):
     res_context, res_sources, res_needs_gk, res_msg = await _retrieve_kb_context(state)
 
     assistant_id = state.get("assistant_id")
+    is_custom_assistant = bool(state.get("is_custom"))
     if assistant_id is not None:
         from app.models.assistant import Assistant
+        from app.modules.mini_ai.gap_service import record_gap
         from app.modules.mini_ai.repository import mini_ai_repository
+        from app.services.agent.prompts import GREETING_OPENERS
+
         async with AsyncSessionLocal() as inv_db:
             meta_res = await inv_db.execute(
                 select(Assistant.is_custom, Assistant.strict_rag).where(
@@ -190,10 +204,26 @@ async def retrieval_node(state: AgentState):
             inventory_ctx = await mini_ai_repository.get_custom_kb_inventory(
                 inv_db, int(assistant_id)
             )
+            is_custom_assistant = bool(meta_row and meta_row[0]) or is_custom_assistant
+            strict_mode = bool(meta_row and meta_row[0] and meta_row[1])
+            has_kb_content = bool(inventory_ctx) and "No files or Q&A uploaded yet." not in inventory_ctx
+
+            raw_q = (state.get("query") or "").strip().lower().rstrip("!.,? ")
+            is_greeting_or_inv = (
+                raw_q in GREETING_OPENERS
+                or any(tok in raw_q for tok in ("dataset", "files", "knowledge", "uploaded"))
+            )
+            if strict_mode and has_kb_content and res_needs_gk and not is_greeting_or_inv:
+                try:
+                    await record_gap(inv_db, int(assistant_id), state["query"])
+                    await inv_db.commit()
+                except Exception as gap_exc:
+                    logger.warning(f"Failed to record in-app Mini AI gap: {gap_exc}")
+
         if inventory_ctx:
             res_context = f"{inventory_ctx}\n\n{res_context}" if res_context else inventory_ctx
             res_needs_gk = False
-        if meta_row and meta_row[0] and meta_row[1]:
+        if strict_mode and has_kb_content:
             res_needs_gk = False
             strict_policy = (
                 "=== STRICT MINI AI GROUNDING RULE ===\n"
@@ -207,6 +237,8 @@ async def retrieval_node(state: AgentState):
                 "=== END OF STRICT RULE ==="
             )
             res_context = f"{res_context}\n\n{strict_policy}" if res_context else strict_policy
+        elif is_custom_assistant and not has_kb_content:
+            res_needs_gk = False
 
     doc_context = await _load_attached_doc_context(state, res_sources)
     if doc_context:
@@ -214,7 +246,8 @@ async def retrieval_node(state: AgentState):
 
     web_sources = list(state.get("web_sources") or [])
     web_images = list(state.get("web_images") or [])
-    if state.get("web_search") or (res_needs_gk and state.get("query")):
+    allow_auto_web = not is_custom_assistant
+    if state.get("web_search") or (allow_auto_web and res_needs_gk and state.get("query")):
         web_ctx, fetched_sources, fetched_images = await _run_web_fallback(state)
         if web_ctx or fetched_images:
             res_context = f"{res_context}\n\n{web_ctx}" if (res_context and web_ctx) else (web_ctx or res_context)

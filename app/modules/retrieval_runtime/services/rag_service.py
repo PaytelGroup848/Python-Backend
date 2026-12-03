@@ -41,7 +41,8 @@ async def retrieve_context(
     assistant_id: int | None,
     user_department: str,
     user_role: str,
-    top_k: int = 10
+    top_k: int = 10,
+    user_id: int | None = None,
 ) -> dict:
 
     if not query.strip():
@@ -55,6 +56,7 @@ async def retrieve_context(
     assistant_code = ""
     assistant_name = ""
     knowledge_base_ids = []
+    is_custom = False
 
     if assistant_id is not None:
         try:
@@ -62,17 +64,20 @@ async def retrieve_context(
                 assistant_resolver_service
                 .resolve_assistant(
                     db=db,
-                    assistant_id=assistant_id
+                    assistant_id=assistant_id,
+                    user_id=user_id,
                 )
             )
             if isinstance(assistant, dict):
                 knowledge_base_ids = assistant.get("knowledge_base_ids", [])
                 assistant_code = assistant.get("assistant_code") or assistant.get("code") or ""
                 assistant_name = assistant.get("assistant_name") or assistant.get("name") or ""
+                is_custom = bool(assistant.get("is_custom", False))
             elif assistant is not None:
                 knowledge_base_ids = getattr(assistant, "knowledge_base_ids", [])
                 assistant_code = getattr(assistant, "assistant_code", getattr(assistant, "code", ""))
                 assistant_name = getattr(assistant, "assistant_name", getattr(assistant, "name", ""))
+                is_custom = bool(getattr(assistant, "is_custom", False))
         except Exception as err:
             logger.warning(f"Could not resolve assistant {assistant_id}: {err}")
 
@@ -91,21 +96,25 @@ async def retrieve_context(
     else:
         target_domain = "general"
 
-    logger.info(f"Retrieving context for assistant_id={assistant_id}, code={assistant_code}, domain={target_domain}")
+    logger.info(
+        f"Retrieving context for assistant_id={assistant_id}, code={assistant_code}, "
+        f"domain={target_domain}, is_custom={is_custom}"
+    )
 
-    # 1. Search domain-specific dataset records
+    # 1. Search domain-specific dataset records (skip for General Chat and custom Mini AIs)
     results = []
-    try:
-        dataset_results = await semantic_search_datasets(
-            db=db,
-            query=query,
-            domain=target_domain,
-            limit=top_k
-        )
-        if dataset_results:
-            results = list(dataset_results)
-    except Exception as exc:
-        logger.warning(f"Failed searching datasets: {exc}")
+    if not is_custom and assistant_id is not None:
+        try:
+            dataset_results = await semantic_search_datasets(
+                db=db,
+                query=query,
+                domain=target_domain,
+                limit=top_k
+            )
+            if dataset_results:
+                results = list(dataset_results)
+        except Exception as exc:
+            logger.warning(f"Failed searching datasets: {exc}")
 
     # 2. If no dataset results and knowledge base attached, search knowledge bases
     if not results and knowledge_base_ids:
@@ -117,7 +126,8 @@ async def retrieve_context(
                     knowledge_base_ids=knowledge_base_ids,
                     user_department=user_department,
                     user_role=user_role,
-                    limit=top_k
+                    limit=top_k,
+                    user_id=user_id,
                 ),
                 timeout=30,
             )

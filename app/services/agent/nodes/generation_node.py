@@ -148,6 +148,7 @@ async def generation_node(state: AgentState):
         or "code" in asst_code
         or "general" in asst_code
         or not state.get("assistant_id")
+        or (bool(state.get("is_custom")) and not bool(state.get("strict_rag")))
     )
     if state.get("needs_general_knowledge") and not allow_external:
         return state

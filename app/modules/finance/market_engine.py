@@ -6,10 +6,10 @@ Integrates real-time market data providers with async thread-pooling and defensi
 
 import asyncio
 import logging
-from typing import Any, Optional
+from typing import Optional
 import yfinance as yf
 
-from app.modules.finance.schemas import StockQuote, AssetType, MarketStatus
+from app.modules.finance.schemas import AssetType, ChartPoint, StockQuote
 from app.modules.finance.market_cache import market_cache
 
 logger = logging.getLogger("market_engine")
@@ -47,12 +47,22 @@ def format_market_cap_usd(mcap: Optional[float]) -> Optional[str]:
     return f"${mcap:,.0f}"
 
 
+_CHART_RANGES: dict[str, tuple[str, str, str]] = {
+    "1D": ("1d", "15m", "%H:%M"),
+    "1W": ("5d", "1h", "%d %b %H:%M"),
+    "1M": ("1mo", "1d", "%d %b"),
+    "6M": ("6mo", "1d", "%d %b"),
+    "1Y": ("1y", "1wk", "%b %y"),
+    "MAX": ("5y", "1mo", "%b %y"),
+}
+
+
 class MarketEngine:
     """
     Non-blocking, fault-tolerant financial quote extractor.
     """
 
-    TIMEOUT_SECONDS = 3.0
+    TIMEOUT_SECONDS = 6.0
 
     @classmethod
     def _fetch_sync(
@@ -61,7 +71,8 @@ class MarketEngine:
         display_name: str,
         exchange: str,
         currency: str,
-        asset_type: AssetType
+        asset_type: AssetType,
+        chart_range: str = "1M",
     ) -> Optional[StockQuote]:
         """
         Synchronous worker function executed inside an isolated thread pool.
@@ -164,6 +175,25 @@ class MarketEngine:
             company_title = (info.get("shortName") or info.get("longName")) if info else None
             resolved_name = company_title or display_name
 
+            # Lightweight chart points for frontend StockCard & sparkline
+            history_points: list[ChartPoint] = []
+            try:
+                period, interval, dt_fmt = _CHART_RANGES.get(
+                    chart_range.upper(), _CHART_RANGES["1M"]
+                )
+                hist_df = ticker.history(period=period, interval=interval)
+                if not hist_df.empty:
+                    for idx, row in hist_df.tail(60).iterrows():
+                        close_val = row.get("Close")
+                        if close_val is not None:
+                            strftime_fn = getattr(idx, "strftime", None)
+                            lbl = str(strftime_fn(dt_fmt)) if callable(strftime_fn) else str(idx)[:10]
+                            history_points.append(
+                                ChartPoint(label=lbl, price=round(float(close_val), 2))
+                            )
+            except Exception:
+                pass
+
             return StockQuote(
                 symbol=symbol,
                 name=resolved_name,
@@ -187,6 +217,7 @@ class MarketEngine:
                 market_status=market_status,
                 timestamp_ist=now_ist_str,
                 is_stale=False,
+                history_points=history_points,
             )
 
         except Exception as exc:
@@ -200,13 +231,19 @@ class MarketEngine:
         display_name: str,
         exchange: str,
         currency: str,
-        asset_type: AssetType
+        asset_type: AssetType,
+        chart_range: str = "1M",
     ) -> Optional[StockQuote]:
         """
         Asynchronously fetches a normalized market quote with Redis caching and a strict timeout guard.
         """
+        norm_range = chart_range.upper() if chart_range else "1M"
+        if norm_range not in _CHART_RANGES:
+            norm_range = "1M"
+        cache_symbol = symbol if norm_range == "1M" else f"{symbol}::{norm_range}"
+
         # 1. Check Cache
-        cached = await market_cache.get_cached_quote(symbol)
+        cached = await market_cache.get_cached_quote(cache_symbol)
         if cached:
             return cached
 
@@ -219,20 +256,20 @@ class MarketEngine:
                     display_name,
                     exchange,
                     currency,
-                    asset_type
+                    asset_type,
+                    norm_range,
                 ),
                 timeout=cls.TIMEOUT_SECONDS
             )
             if quote:
-                # Store in Cache
-                await market_cache.set_cached_quote(quote)
+                await market_cache.set_cached_quote(quote, cache_symbol=cache_symbol)
                 return quote
         except asyncio.TimeoutError:
             logger.warning(f"Market data fetch timed out after {cls.TIMEOUT_SECONDS}s for {symbol}")
         except Exception as exc:
             logger.error(f"Unexpected error in MarketEngine for {symbol}: {exc}")
 
-        return None
+        return await market_cache.get_cached_quote(cache_symbol, allow_stale=True)
 
 
 market_engine = MarketEngine()

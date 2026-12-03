@@ -22,6 +22,7 @@ from app.modules.datasets.services.dataset_upload_service import (
     dataset_upload_service,
 )
 
+from app.core.security import require_role
 from app.modules.datasets.services.dataset_upload_ingest_service import (
     dataset_upload_ingest_service,
 )
@@ -33,6 +34,8 @@ router = APIRouter(
     tags=[
         "Dataset Uploads",
     ],
+
+    dependencies=[Depends(require_role("admin"))],
 
 )
 
