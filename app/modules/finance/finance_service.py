@@ -56,6 +56,39 @@ class FinanceService:
 
         return False
 
+    FINANCE_DOMAIN_KEYWORDS = frozenset({
+        "stock", "stocks", "share", "shares", "equity", "equities", "market", "markets",
+        "nifty", "sensex", "bse", "nse", "sebi", "rbi", "ipo", "gmp", "etf", "mutual fund",
+        "mutual funds", "sip", "nav", "elss", "bond", "bonds", "treasury", "yield", "yields",
+        "dividend", "dividends", "eps", "pe", "p/e", "ebitda", "valuation", "revenue",
+        "profit", "margin", "earnings", "quarter", "q1", "q2", "q3", "q4", "balance sheet",
+        "cash flow", "portfolio", "asset allocation", "intraday", "swing", "futures", "options",
+        "derivatives", "hedging", "forex", "currency", "rupee", "inr", "usd", "inflation",
+        "repo rate", "interest rate", "fed", "federal reserve", "gdp", "recession", "fiscal",
+        "tax", "taxes", "capital gains", "stcg", "ltcg", "itr", "gst", "crypto", "bitcoin",
+        "ethereum", "solana", "xrp", "blockchain", "defi", "bull", "bear", "rally", "crash",
+        "correction", "breakout", "candlestick", "rsi", "macd", "moving average", "support",
+        "resistance", "broker", "demat", "banking", "bank", "loan", "emi", "fd", "ppf", "nps",
+        "gold", "silver", "crude", "oil", "commodity", "commodities", "index", "indices",
+        "nasdaq", "dow", "s&p", "fii", "dii", "fpi", "finance", "financial", "invest",
+        "investing", "investment", "trading", "trader", "wealth", "retirement",
+    })
+
+    @classmethod
+    def is_finance_domain_query(cls, query: str) -> bool:
+        """Broad domain check covering market concepts, macroeconomics, and personal finance."""
+        if cls.is_finance_query(query):
+            return True
+        if not query or not isinstance(query, str):
+            return False
+        clean_q = query.strip().lower()
+        if ticker_resolver.resolve_from_query(clean_q) is not None:
+            return True
+        return any(
+            re.search(rf"\b{re.escape(term)}\b", clean_q)
+            for term in cls.FINANCE_DOMAIN_KEYWORDS
+        )
+
     @classmethod
     async def resolve_and_fetch_quote(
         cls, query: str, chart_range: str = "1M"

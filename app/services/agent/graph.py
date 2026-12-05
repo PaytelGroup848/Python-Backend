@@ -8,6 +8,7 @@ from typing import Any, Optional
 
 from langgraph.graph import StateGraph, END
 
+from app.modules.finance.finance_service import finance_service
 from app.services.agent.prompts import GREETING_OPENERS
 from app.services.agent.schemas import (
     AgentResponse,
@@ -69,11 +70,30 @@ def _should_auto_search(query: str) -> bool:
     return len(words) >= 2
 
 
+def _route_finance_assistant(state: AgentState, intent: Optional[str]) -> str:
+    """Keep Finance AI strictly scoped to financial, market, and economic intelligence."""
+    query = state.get("query", "")
+    if intent in (IntentType.IMAGE_GEN.value, IntentType.IMAGE_EDIT.value, IntentType.ANALYTICS.value):
+        return "generate"
+    if intent == IntentType.FINANCE.value or finance_service.is_finance_query(query):
+        return "finance"
+    has_doc = bool(state.get("attached_docs") or state.get("documents"))
+    if has_doc or intent == IntentType.RAG.value:
+        return "retrieve"
+    if is_conversational_memory_query(query):
+        return "generate"
+    if (intent == IntentType.SEARCH.value or state.get("web_search") or _should_auto_search(query)) and finance_service.is_finance_domain_query(query):
+        return "search"
+    return "generate"
+
+
 def router(state: AgentState):
     if state.get("is_custom") and (state.get("strict_rag") or state.get("rag_enabled")):
         return "retrieve"
 
     intent = state.get("intent")
+    if str(state.get("assistant_code") or "").strip().lower() == "finance":
+        return _route_finance_assistant(state, intent)
 
     if intent in (IntentType.IMAGE_GEN.value, IntentType.IMAGE_EDIT.value):
         return "image_gen"

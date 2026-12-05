@@ -73,6 +73,7 @@ class MarketEngine:
         currency: str,
         asset_type: AssetType,
         chart_range: str = "1M",
+        include_history: bool = True,
     ) -> Optional[StockQuote]:
         """
         Synchronous worker function executed inside an isolated thread pool.
@@ -177,22 +178,23 @@ class MarketEngine:
 
             # Lightweight chart points for frontend StockCard & sparkline
             history_points: list[ChartPoint] = []
-            try:
-                period, interval, dt_fmt = _CHART_RANGES.get(
-                    chart_range.upper(), _CHART_RANGES["1M"]
-                )
-                hist_df = ticker.history(period=period, interval=interval)
-                if not hist_df.empty:
-                    for idx, row in hist_df.tail(60).iterrows():
-                        close_val = row.get("Close")
-                        if close_val is not None:
-                            strftime_fn = getattr(idx, "strftime", None)
-                            lbl = str(strftime_fn(dt_fmt)) if callable(strftime_fn) else str(idx)[:10]
-                            history_points.append(
-                                ChartPoint(label=lbl, price=round(float(close_val), 2))
-                            )
-            except Exception:
-                pass
+            if include_history:
+                try:
+                    period, interval, dt_fmt = _CHART_RANGES.get(
+                        chart_range.upper(), _CHART_RANGES["1M"]
+                    )
+                    hist_df = ticker.history(period=period, interval=interval)
+                    if not hist_df.empty:
+                        for idx, row in hist_df.tail(60).iterrows():
+                            close_val = row.get("Close")
+                            if close_val is not None:
+                                strftime_fn = getattr(idx, "strftime", None)
+                                lbl = str(strftime_fn(dt_fmt)) if callable(strftime_fn) else str(idx)[:10]
+                                history_points.append(
+                                    ChartPoint(label=lbl, price=round(float(close_val), 2))
+                                )
+                except Exception:
+                    pass
 
             return StockQuote(
                 symbol=symbol,
@@ -233,6 +235,7 @@ class MarketEngine:
         currency: str,
         asset_type: AssetType,
         chart_range: str = "1M",
+        include_history: bool = True,
     ) -> Optional[StockQuote]:
         """
         Asynchronously fetches a normalized market quote with Redis caching and a strict timeout guard.
@@ -258,11 +261,13 @@ class MarketEngine:
                     currency,
                     asset_type,
                     norm_range,
+                    include_history,
                 ),
                 timeout=cls.TIMEOUT_SECONDS
             )
             if quote:
-                await market_cache.set_cached_quote(quote, cache_symbol=cache_symbol)
+                if include_history:
+                    await market_cache.set_cached_quote(quote, cache_symbol=cache_symbol)
                 return quote
         except asyncio.TimeoutError:
             logger.warning(f"Market data fetch timed out after {cls.TIMEOUT_SECONDS}s for {symbol}")

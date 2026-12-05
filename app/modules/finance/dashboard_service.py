@@ -89,10 +89,13 @@ _WATCHLIST_SYMBOLS = {
     "US": {"AAPL", "NVDA", "MSFT", "GOOGL", "TSLA"},
 }
 
-_DASH_SEMAPHORE = asyncio.Semaphore(6)
+_DASH_SEMAPHORE = asyncio.Semaphore(12)
 
 
-async def _safe_quote(spec: tuple[str, str, str, str, AssetType]) -> StockQuote | None:
+async def _safe_quote(
+    spec: tuple[str, str, str, str, AssetType],
+    include_history: bool = True,
+) -> StockQuote | None:
     symbol, name, exchange, currency, asset_type = spec
     async with _DASH_SEMAPHORE:
         return await market_engine.get_quote(
@@ -101,6 +104,7 @@ async def _safe_quote(spec: tuple[str, str, str, str, AssetType]) -> StockQuote 
             exchange=exchange,
             currency=currency,
             asset_type=asset_type,
+            include_history=include_history,
         )
 
 
@@ -213,6 +217,22 @@ async def _fetch_predictions() -> list[PredictionItem]:
 class FinanceDashboardService:
     """Coordinates market quotes, sector heatmaps, movers, news, and AI market briefs."""
 
+    def __init__(self) -> None:
+        self._inflight_refreshes: dict[str, asyncio.Task[FinanceDashboardResponse]] = {}
+
+    def _on_refresh_done(self, market: str, task: asyncio.Task[FinanceDashboardResponse]) -> None:
+        self._inflight_refreshes.pop(market, None)
+        if not task.cancelled():
+            task.exception()
+
+    def _ensure_refresh_task(self, market: str) -> asyncio.Task[FinanceDashboardResponse]:
+        task = self._inflight_refreshes.get(market)
+        if task is None or task.done():
+            task = asyncio.create_task(self.refresh_dashboard(market))
+            task.add_done_callback(lambda t: self._on_refresh_done(market, t))
+            self._inflight_refreshes[market] = task
+        return task
+
     async def get_dashboard(self, market: str = "IN", force_refresh: bool = False) -> FinanceDashboardResponse:
         mkt = "US" if market.upper() == "US" else "IN"
         if not force_refresh:
@@ -220,25 +240,30 @@ class FinanceDashboardService:
             if cached:
                 return FinanceDashboardResponse(**cached)
 
-        return await self.refresh_dashboard(mkt)
+            stale = await cache_get_json(f"finance:dashboard:{mkt}:stale")
+            if stale:
+                self._ensure_refresh_task(mkt)
+                return FinanceDashboardResponse(**stale)
+
+        return await asyncio.shield(self._ensure_refresh_task(mkt))
 
     async def refresh_dashboard(self, market: str = "IN") -> FinanceDashboardResponse:
         mkt = "US" if market.upper() == "US" else "IN"
         cache_key = f"finance:dashboard:{mkt}"
         sector_specs = _SECTOR_UNIVERSE[mkt]
+        watchlist_syms = _WATCHLIST_SYMBOLS[mkt]
 
         top_raw, sector_raw, crypto_raw, news_items, predictions = await asyncio.gather(
             asyncio.gather(*[_safe_quote(s) for s in _TOP_ASSETS[mkt]]),
-            asyncio.gather(*[_safe_quote(s[:5]) for s in sector_specs]),
+            asyncio.gather(*[_safe_quote(s[:5], include_history=(s[0] in watchlist_syms)) for s in sector_specs]),
             asyncio.gather(*[_safe_quote(s) for s in _CRYPTO_SPECS]),
-            finance_news_service.get_news(mkt, force_refresh=True),
+            finance_news_service.get_news(mkt, force_refresh=False),
             _fetch_predictions(),
         )
 
         top_assets = [q for q in top_raw if q is not None]
         crypto_overview = [q for q in crypto_raw if q is not None]
 
-        watchlist_syms = _WATCHLIST_SYMBOLS[mkt]
         watchlist: list[StockQuote] = []
         heatmap: list[HeatmapTileItem] = []
         sector_quotes: list[StockQuote] = []
@@ -273,7 +298,7 @@ class FinanceDashboardService:
             top_assets,
             news_items,
             ttl_seconds=dash_ttl,
-            force_refresh=True,
+            force_refresh=False,
         )
         now_ist = market_cache.get_ist_now()
 

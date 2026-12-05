@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 from apscheduler.schedulers.asyncio import (
     AsyncIOScheduler
 )
@@ -11,6 +13,9 @@ from app.jobs.session_cleanup_job import (
 from app.modules.finance.dashboard_service import (
     finance_dashboard_service
 )
+from app.modules.finance.market_cache import market_cache
+from app.modules.finance.schemas import MarketStatus
+from app.modules.finance.utils import cache_get_json
 from app.modules.discover.service import (
     discover_service
 )
@@ -20,6 +25,9 @@ from app.db.database import AsyncSessionLocal
 async def refresh_finance_dashboards_job():
     for mkt in ("IN", "US"):
         try:
+            status_val, _ = market_cache.compute_market_status_and_ttl("NSE" if mkt == "IN" else "NASDAQ")
+            if status_val == MarketStatus.CLOSED and await cache_get_json(f"finance:dashboard:{mkt}"):
+                continue
             await finance_dashboard_service.refresh_dashboard(mkt)
         except Exception:
             pass
@@ -52,7 +60,8 @@ scheduler.add_job(
 scheduler.add_job(
     refresh_finance_dashboards_job,
     trigger="interval",
-    minutes=15
+    minutes=3,
+    next_run_time=datetime.now(timezone.utc) + timedelta(seconds=5),
 )
 
 scheduler.add_job(

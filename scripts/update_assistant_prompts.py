@@ -27,6 +27,7 @@ from sqlalchemy import select
 
 from app.db.database import AsyncSessionLocal
 from app.models.assistant import Assistant
+from app.services.agent.prompts import FINANCE_AI_SYSTEM_PROMPT
 
 # Canonical Assistant Prompts (Multilingual, Non-Translating, Domain-Strict)
 TARGET_PROMPTS = {
@@ -68,6 +69,7 @@ TARGET_PROMPTS = {
         "politely inform them in the exact language and script of their query that you specialize strictly in healthcare information "
         "and invite them to ask a health-related query. Do not answer non-medical queries."
     ),
+    "finance": FINANCE_AI_SYSTEM_PROMPT,
 }
 
 

@@ -1,7 +1,22 @@
 
+from pydantic import model_validator
 from pydantic_settings import (
     BaseSettings,
     SettingsConfigDict
+)
+
+
+_REQUIRED_SETTINGS_FIELDS = (
+    "PIPELINE_STORAGE_LOCAL_ROOT",
+    "SECRET_KEY",
+    "OPENAI_API_KEY",
+    "MISTRAL_API_KEY",
+    "GROQ_API_KEY",
+    "GEMINI_API_KEY",
+    "DATABASE_URL",
+    "DEEPGRAM_API_KEY",
+    "REDIS_HOST",
+    "REDIS_PORT",
 )
 
 
@@ -25,29 +40,27 @@ class Settings(BaseSettings):
 
     RAZORPAY_WEBHOOK_SECRET: str = ""
 
-    PIPELINE_STORAGE_LOCAL_ROOT: str
+    PIPELINE_STORAGE_LOCAL_ROOT: str = ""
 
+    SECRET_KEY: str = ""
 
+    OPENAI_API_KEY: str = ""
 
-    SECRET_KEY: str
+    MISTRAL_API_KEY: str = ""
 
-    OPENAI_API_KEY: str
-
-    MISTRAL_API_KEY: str
-
-    GROQ_API_KEY: str
+    GROQ_API_KEY: str = ""
 
     GROQ_MODEL: str = "qwen/qwen3.8-27b"
 
-    GEMINI_API_KEY: str
+    GEMINI_API_KEY: str = ""
 
-    DATABASE_URL: str
+    DATABASE_URL: str = ""
 
-    DEEPGRAM_API_KEY: str
+    DEEPGRAM_API_KEY: str = ""
 
-    REDIS_HOST: str
+    REDIS_HOST: str = ""
 
-    REDIS_PORT: int
+    REDIS_PORT: int = 0
 
     RAG_SIMILARITY_THRESHOLD: float = 1.5
 
@@ -65,6 +78,19 @@ class Settings(BaseSettings):
         env_file=".env",
         extra="ignore"
     )
+
+    @model_validator(mode="after")
+    def _validate_required_env_fields(self) -> "Settings":
+        # Enforce required env presence at runtime without breaking static Settings() typing.
+        missing = [
+            name for name in _REQUIRED_SETTINGS_FIELDS
+            if name not in self.model_fields_set
+        ]
+        if missing:
+            raise ValueError(
+                f"Missing required environment settings: {', '.join(missing)}"
+            )
+        return self
 
 
 settings = Settings()

@@ -1,82 +1,85 @@
-from sqlalchemy import Column, Integer, String, ForeignKey   
-from sqlalchemy.orm import relationship                      
-from app.db.database import Base
-from sqlalchemy import Boolean
-from sqlalchemy import DateTime
 from datetime import datetime
+from typing import Optional
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.database import Base
+
 
 class User(Base):
 
     __tablename__ = "users"
 
-    id = Column(
+    id: Mapped[int] = mapped_column(
         Integer,
         primary_key=True,
-        index=True
+        index=True,
     )
 
-    name = Column(
+    name: Mapped[str] = mapped_column(
         String,
-        nullable=False
+        nullable=False,
     )
 
-    email = Column(
+    email: Mapped[Optional[str]] = mapped_column(
         String,
         unique=True,
-        index=True
+        index=True,
     )
 
-    password = Column(
-        String
-    )
-
-    role = Column(
+    password: Mapped[Optional[str]] = mapped_column(
         String,
-        default="employee"
     )
 
-    is_active = Column(
+    role: Mapped[Optional[str]] = mapped_column(
+        String,
+        default="employee",
+    )
+
+    is_active: Mapped[bool] = mapped_column(
         Boolean,
         default=True,
-        nullable=False
+        nullable=False,
     )
 
-    created_at = Column(
+    created_at: Mapped[datetime] = mapped_column(
         DateTime,
         default=datetime.utcnow,
-        nullable=False
+        nullable=False,
     )
 
-    city = Column(
+    city: Mapped[Optional[str]] = mapped_column(
         String(100),
-        nullable=True
+        nullable=True,
     )
 
-    country = Column(
+    country: Mapped[Optional[str]] = mapped_column(
         String(10),
-        nullable=True
+        nullable=True,
     )
 
     @property
     def full_name(self) -> str:
         return self.name or (self.email.split("@")[0].capitalize() if self.email else "")
 
+
 # =========================
-# PERMISSION MODELS 
+# PERMISSION MODELS
 # =========================
 
 class Permission(Base):
     __tablename__ = "permissions"
 
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, unique=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[Optional[str]] = mapped_column(String, unique=True)
 
 
 class RolePermission(Base):
     __tablename__ = "role_permissions"
 
-    id = Column(Integer, primary_key=True, index=True)
-    role = Column(String)
-    permission_id = Column(Integer, ForeignKey("permissions.id"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    role: Mapped[Optional[str]] = mapped_column(String)
+    permission_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("permissions.id"))
 
-    permission = relationship("Permission")
+    permission: Mapped[Optional[Permission]] = relationship(Permission)

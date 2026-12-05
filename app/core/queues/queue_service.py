@@ -1,3 +1,4 @@
+from app.core.queues.base_job_queue import await_redis
 from app.db.redis_client import (
     redis_client
 )
@@ -57,7 +58,7 @@ class QueueService:
                 return 0
             end
             """
-            await redis_client.eval(lua_script, 1, key)
+            await await_redis(redis_client.eval(lua_script, 1, key))
         except Exception:
             current = await redis_client.get(key)
             if current and int(current) > 1:
